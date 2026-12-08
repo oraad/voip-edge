@@ -131,13 +131,69 @@ class UAC(asyncio.DatagramProtocol):
             m = re.search(r"^From:\s*(.+?)\s*$", msg, re.I | re.M)
             print(f"RECEIVED=INVITE FROM={m.group(1) if m else '-'} RESULT={code}")
         else:
-            build = self.build_invite
-            self.tr.sendto(build().encode(), dest)
-            final = None
-            while final is None or final < 200:
-                final, msg = await self.next_reply()
+            request = self.build_invite()
+            self.tr.sendto(request.encode(), dest)
+            final, msg = await self.final_reply()
+            if final == 401 and a.auth:
+                self.send_ack(request, msg, dest)
+                a.cseq += 1
+                auth = self.digest_auth(msg, "INVITE", f"sip:{a.ruser}@{a.domain}")
+                request = self.build_invite(auth)
+                self.tr.sendto(request.encode(), dest)
+                final, msg = await self.final_reply()
+            if final == 200 and a.bye:
+                self.send_ack(request, msg, dest)
+                bye = self.in_dialog(request, msg, "BYE", a.cseq + 1)
+                self.tr.sendto(bye.encode(), dest)
+                code, _ = await self.final_reply()
+                print(f"BYE={code}")
             print(f"RESULT={final}")
         self.tr.close()
+
+    async def final_reply(self):
+        final = None
+        msg = ""
+        while final is None or final < 200:
+            final, msg = await self.next_reply()
+        return final, msg
+
+    @staticmethod
+    def _header(msg, name):
+        m = re.search(rf"^{name}:\s*(.+?)\s*$", msg, re.I | re.M)
+        return m.group(1) if m else ""
+
+    def send_ack(self, request, response, dest):
+        """ACK a final response: end-to-end for 2xx, same branch otherwise."""
+        code = int(response.split(" ")[1])
+        if code >= 300:
+            via = self._header(request, "Via")
+            to = self._header(response, "To")
+            ruri = request.split(" ")[1]
+            cseq = self._header(request, "CSeq").split(" ")[0]
+            ack = (f"ACK {ruri} SIP/2.0\r\nVia: {via}\r\n"
+                   f"From: {self._header(request, 'From')}\r\nTo: {to}\r\n"
+                   f"Call-ID: {self._header(request, 'Call-ID')}\r\nCSeq: {cseq} ACK\r\n"
+                   "Max-Forwards: 10\r\nContent-Length: 0\r\n\r\n")
+        else:
+            ack = self.in_dialog(request, response, "ACK",
+                                 int(self._header(request, "CSeq").split(" ")[0]))
+        self.tr.sendto(ack.encode(), dest)
+
+    def in_dialog(self, request, response, method, cseq):
+        """Build an in-dialog request that follows the response's route set."""
+        a = self.a
+        contact = re.search(r"<([^>]+)>", self._header(response, "Contact") or "<sip:x>").group(1)
+        routes = [line.split(":", 1)[1].strip() for line in response.split("\r\n")
+                  if line.lower().startswith("record-route:")]
+        # RFC 3261 12.1.2: the UAC route set is the Record-Route list reversed.
+        route_hdrs = "".join(f"Route: {r}\r\n" for r in reversed(routes))
+        return (f"{method} {contact} SIP/2.0\r\n"
+                f"Via: SIP/2.0/UDP {a.bind}:{a.sport};branch=z9hG4bK{uuid.uuid4().hex[:8]};rport\r\n"
+                f"From: {self._header(request, 'From')}\r\n"
+                f"To: {self._header(response, 'To')}\r\n"
+                f"Call-ID: {self._header(request, 'Call-ID')}\r\n"
+                f"CSeq: {cseq} {method}\r\n" + route_hdrs +
+                "Max-Forwards: 10\r\nContent-Length: 0\r\n\r\n")
 
 
 async def main():
@@ -156,6 +212,10 @@ async def main():
     ap.add_argument("--fromhost", default="")      # override From URI host (default: domain)
     ap.add_argument("--expires", type=int, default=600)
     ap.add_argument("--cseq", type=int, default=1)
+    ap.add_argument("--auth", action="store_true",
+                    help="answer a 401 on INVITE with digest credentials")
+    ap.add_argument("--bye", action="store_true",
+                    help="after a 200 to INVITE, ACK and send BYE along the route set")
     a = ap.parse_args()
     loop = asyncio.get_running_loop()
     tr, proto = await loop.create_datagram_endpoint(lambda: UAC(a), local_addr=(a.bind, a.sport))

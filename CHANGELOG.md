@@ -11,6 +11,13 @@ carry fixes.
 
 ### Added
 
+- Inter-home calls reach a home PBX on the PBX's own static TCP trunk
+  connection, learned from its OPTIONS, and the calling side's in-dialog
+  requests follow it. voip-stack 2026.12 trusts that connection as its trunk,
+  so its Edge trunk can drop the edge's IP from its trusted addresses and
+  remote phones relayed through the edge authenticate as their own accounts.
+  Without a live connection the dispatcher path is used, as before.
+
 - Table and field descriptors now carry operator-facing `label` values; table
   browser, forms and delete pages use them instead of humanizing column names.
   The registry-row link on the home detail page is `View registry row`; the

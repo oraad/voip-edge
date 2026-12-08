@@ -68,7 +68,7 @@ Use the repo virtualenv; there is no network or install step in this workspace.
 .venv/bin/python -m pytest -q
 ```
 
-Current baseline: **786 passed, 1 deselected**. Focused runs are fine while
+Current baseline: **871 passed, 5 deselected**. Focused runs are fine while
 developing:
 
 ```bash
@@ -98,6 +98,13 @@ singleton gate that boots the sanitized Kamailio config and binds SIP 5060.
 - **Reloads.** Endpoints only `enqueue()`; only `ReloadWorker` calls
   `*_reload`. The worker owns serialization and the per-table coalescing
   window. Never call a reload RPC from a request handler.
+- **PBX trunk flows.** Inter-home INVITEs, and the calling side's in-dialog
+  requests, go down the called home's own TCP trunk connection when Kamailio
+  has learned one (`trunkflow`/`dlgflow` htables, `TRUNK_FLOW_*` routes).
+  Calls relayed for remote phones must never use it: voip-stack trusts that
+  connection as its trunk, so a phone sent down it would skip its account
+  challenge. Guarded by `tests/live/test_lab_trunkflow.py` and
+  `tests/unit/test_config_guards.py`; see `docs/operations.md`.
 - **Tests.** Prefer the public seam (route/validator function), temporary DBs,
   and explicit expected errors. A warning rule must have a test proving the
   save succeeds with the badge; an error rule must prove no write occurred.
@@ -164,7 +171,7 @@ descriptor/SQLite/reload rules.
   including ACME and image tags. Restart after changing env values (read at
   import).
 - **Testing a packaging change.** Run `.venv/bin/python -m pytest` (baseline
-  **786 passed, 1 deselected**), `.venv/bin/python -m compileall console`
+  **871 passed, 5 deselected**), `.venv/bin/python -m compileall console`
   (offline smoke), and `./tools/check-privacy.sh --all`. Do not put `pytest` or
   test doubles in the image, and do not claim `docker build` succeeded unless
   it actually ran on a network-enabled host.

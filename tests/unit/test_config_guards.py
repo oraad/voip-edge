@@ -104,6 +104,27 @@ def test_interhome_legs_anchored_in_rtpengine():
     assert "route(MEDIA_DECIDE)" in branch and "route(MEDIA_OFFER)" in branch
 
 
+def test_interhome_calls_prefer_the_home_pbx_trunk_flow():
+    cfg = (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    # The flow is learned only from a trusted PBX's TCP connection check, the
+    # connection voip-stack 12.0 trusts as its static trunk.
+    assert 'loadmodule "tcpops.so"' in cfg
+    assert 'if (proto == TCP && is_method("OPTIONS")) {' in cfg
+    assert cfg.index("route(TRUNK_FLOW_LEARN)") > cfg.index("if (allow_trusted()) {")
+    # Only the landline (inter-home) branch picks it; relayed phone calls keep
+    # the dispatcher connection so the PBX challenges them as accounts.
+    branch = invite.split('# 2: landline -> on-net')[1].split("# 3:")[0]
+    assert "route(TRUNK_FLOW_PICK)" in branch
+    assert invite.count("route(TRUNK_FLOW_PICK)") == 1
+    pick = invite.split("route[TRUNK_FLOW_PICK] {")[1].split("\n}\n")[0]
+    assert 'tcp_conid_alive("$var(cid)")' in pick  # closed flow -> dispatcher
+    assert "set_forward_no_connect();" in pick       # never dial the PBX's ephemeral port
+    # In-dialog requests from the calling side follow the same flow.
+    assert "route(TRUNK_FLOW_DIALOG);" in misc.split("route[WITHINDLG] {")[1].split("t_relay")[0]
+
+
 def test_home_to_phone_from_rewrite_spares_tenant_domains():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     # An inter-home leg arrives with From already at the calling home's

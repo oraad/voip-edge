@@ -74,6 +74,32 @@ without a PBX API: a static trunk that sends no OPTIONS keepalive and carries
 no calls stays unconfirmed. Ask the PBX admin to enable OPTIONS/qualify on the
 edge trunk, or place a test call, to turn it green.
 
+## Inter-home calls on the PBX trunk connection
+
+A home PBX with a static **TCP** edge trunk and a positive connection check
+(OPTIONS) interval keeps one TCP connection open to the edge. Kamailio learns
+that connection per home from its OPTIONS (`trunkflow` htable, keyed by the
+home's on-net dispatcher set, expiring after 120 s without OPTIONS) and sends
+inter-home calls to that home down it. The call's ACK, BYE and re-INVITEs from
+the calling side follow the same connection (`dlgflow` htable). The log line
+`interhome <Call-ID> to set <N> via PBX trunk flow <URI>` marks such a call.
+
+Calls relayed for a registered remote phone always use the dispatcher
+connection. Without a live trunk connection, inter-home calls use the
+dispatcher connection too, which is the behaviour of earlier edge versions.
+
+voip-stack 2026.12 trusts requests arriving on its own static-trunk connection
+as that trunk, without matching its IP allowlist. With this edge, a voip-stack
+home can therefore set the Edge trunk's **Trusted incoming addresses** to an
+unused placeholder such as `192.0.2.1/32` (the form does not accept an empty
+list). HA then challenges calls relayed for remote phones with `401`, and
+the phone authenticates as its own SIP account: `*97`, per-account caller
+identity, permissions and voicemail rules then apply to it. Keep the Edge
+trunk on TCP with a connection check interval above `0`; a home whose trunk
+connection is down cannot receive inter-home calls while the placeholder is
+set, because the dispatcher path is then challenged too. Leave the real
+address in the list if that trade-off is not wanted; both paths keep working.
+
 ## Number rules
 
 `/number-rules` is the simple editor for dialplan rows. It has three tabs:

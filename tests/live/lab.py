@@ -355,6 +355,7 @@ def start_fake(
     user: str = "alice",
     password: str = "secret1",
     startup_timeout: float = 10.0,
+    extra: tuple[str, ...] = (),
 ) -> FakeLab:
     """Start the edge repo's fake voip-stack (home1 digest account)."""
     output = log.with_suffix(".out")
@@ -370,6 +371,7 @@ def start_fake(
         user,
         "--password",
         password,
+        *extra,
     ]
     process = subprocess.Popen(
         command,
@@ -409,19 +411,29 @@ def stop_fake(fake: FakeLab) -> None:
 # ---------------------------------------------------------------------------
 # scripted UAC / RPC views
 # ---------------------------------------------------------------------------
-def run_uac(repo: Path, *arguments: str, timeout: float = 30.0) -> int:
-    """Run the edge repo's ``uac.py`` and return its ``RESULT=`` SIP status."""
+def uac_fields(repo: Path, *arguments: str, timeout: float = 30.0) -> dict[str, str]:
+    """Run ``uac.py`` and return its ``KEY=value`` result lines as a dict."""
     command = [sys.executable, str(_asset(repo, "uac.py")), *arguments]
     result = subprocess.run(
         command, capture_output=True, text=True, timeout=timeout
     )
     output = (result.stdout or "") + (result.stderr or "")
-    for line in reversed(output.splitlines()):
-        if line.startswith("RESULT="):
-            return int(line.split("=", 1)[1])
-    raise RuntimeError(
-        f"uac.py produced no RESULT (exit {result.returncode}): {output.strip()}"
-    )
+    fields: dict[str, str] = {}
+    for line in output.splitlines():
+        for token in line.split():
+            key, sep, value = token.partition("=")
+            if sep and key.isupper():
+                fields[key] = value
+    if "RESULT" not in fields:
+        raise RuntimeError(
+            f"uac.py produced no RESULT (exit {result.returncode}): {output.strip()}"
+        )
+    return fields
+
+
+def run_uac(repo: Path, *arguments: str, timeout: float = 30.0) -> int:
+    """Run the edge repo's ``uac.py`` and return its ``RESULT=`` SIP status."""
+    return int(uac_fields(repo, *arguments, timeout=timeout)["RESULT"])
 
 
 def register(
