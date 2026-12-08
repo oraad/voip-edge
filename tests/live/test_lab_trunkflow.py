@@ -195,7 +195,8 @@ def test_phone_mwi_subscription_gets_notify_back_through_the_edge():
         )
 
         assert result["RESULT"] == "200", result
-        assert [row["rr"] for row in _events(fake, "subscribe")] == ["yes"]
+        subscribes = _events(fake, "subscribe")
+        assert [(row["rr"], row["flow"]) for row in subscribes] == [("yes", "registered")], subscribes
         assert result.get("NOTIFY") == "received", result
         assert result.get("WAITING") == "yes", result
 

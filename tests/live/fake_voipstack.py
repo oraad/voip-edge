@@ -68,6 +68,7 @@ class Fake:
         self.a = a
         self.log = open(a.log, "a", buffering=1)
         self.nonce = "labnonce1234"
+        self.reg_flows = {}      # user -> (ip, port, conn) of its REGISTER
         self.flow_send = None    # set while the trunk flow is up
         self.flow_local = None
 
@@ -117,6 +118,9 @@ class Fake:
                 self.rec(event="register", result="challenge")
                 return
             if self.check_digest(h, "REGISTER"):
+                # voip-stack identifies later SUBSCRIBE/MESSAGE/PUBLISH by the
+                # exact flow (address, port, transport) that registered.
+                self.reg_flows[user_of(h.get("to", ""))] = (peer[0], peer[1], conn)
                 contact = h.get("contact", "")
                 extra = f"Contact: {contact}\r\nExpires: 600\r\n" if contact else "Expires: 600\r\n"
                 self.reply(send, msg, 200, "OK", extra, conn=conn)
@@ -156,8 +160,13 @@ class Fake:
             self.reply(send, msg, 200, "OK", contact, conn=conn)
         elif first.startswith("SUBSCRIBE"):
             routes = all_hdrs(msg, "record-route")
+            subscriber = user_of(hdrs(msg).get("from", ""))
+            same_flow = self.reg_flows.get(subscriber) == (peer[0], peer[1], conn)
             self.rec(event="subscribe", conn=conn, rr="yes" if routes else "no",
-                     ruri=user_of(first.split(" ")[1]))
+                     ruri=user_of(first.split(" ")[1]), flow="registered" if same_flow else "other")
+            if not same_flow:
+                self.reply(send, msg, 403, "Forbidden", conn=conn)
+                return
             self.reply(send, msg, 200, "OK", "Expires: 600\r\n" + "".join(
                 f"Record-Route: {rr}\r\n" for rr in routes) + f"Contact: <sip:pbx@{a.bind}:{a.port}>\r\n", conn=conn)
             # A home PBX cannot reach a phone behind NAT/TLS directly: it can

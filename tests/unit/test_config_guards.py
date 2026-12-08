@@ -146,6 +146,11 @@ def test_phone_subscriptions_reach_the_pbx_and_keep_the_edge_in_the_dialog():
     # NOTIFYs need the edge in the route set to reach a phone behind NAT/TLS.
     assert 'if (is_method("SUBSCRIBE")) {\n\t\trecord_route();' in other
     assert other.index("record_route();") < other.index("route(DS_APPLY_ONNET);")
+    # voip-stack matches SUBSCRIBE/MESSAGE/PUBLISH to the account's REGISTER
+    # flow, which REGISTER_RELAY sends as UDP from WGSOCK: these must match.
+    tail = other.split("route(DS_APPLY_ONNET);")[1]
+    assert '$du = "sip:" + $dd + ":" + $dp + ";transport=udp";' in tail
+    assert "$fs = WGSOCK;" in tail and tail.index("$fs = WGSOCK;") < tail.index("t_relay()")
 
 
 def test_home_to_phone_from_rewrite_spares_tenant_domains():
