@@ -130,7 +130,7 @@ class Fake:
             auth = "-"
             if h.get("authorization"):
                 auth = user_of("sip:" + dict(re.findall(r'(\w+)="?([^",\s]+)"?', h["authorization"])).get("username", "-") + "@x")
-                if not self.check_digest(h, "INVITE"):
+                if not self.check_digest(h, "INVITE", request_uri=ruri):
                     auth = "bad"
             self.rec(event="invite",
                      ruri=user_of(ruri),
@@ -162,10 +162,14 @@ class Fake:
         elif first.startswith("SIP/2.0"):
             pass
 
-    def check_digest(self, h, method):
+    def check_digest(self, h, method, request_uri=None):
         a = self.a
         p = dict(re.findall(r'(\w+)="?([^",\s]+)"?', h.get("authorization", "")))
         if p.get("username") != a.user:
+            return False
+        # Like voip-stack's registrar: the signed digest URI must be the
+        # Request-URI the PBX received (only an omitted default port may differ).
+        if request_uri is not None and not self.digest_uri_matches(p.get("uri", ""), request_uri):
             return False
         ha1 = md5(f"{p['username']}:{REALM}:{a.password}")
         ha2 = md5(f"{method}:{p.get('uri','')}")
@@ -176,6 +180,18 @@ class Fake:
         else:
             expect = md5(f"{ha1}:{p.get('nonce')}:{ha2}")
         return expect == p.get("response")
+
+    @staticmethod
+    def digest_uri_matches(signed, request_uri):
+        if signed == request_uri:
+            return True
+        pattern = r"^sip:([^@]+)@([^:;>]+)(?::(\d+))?(;.*)?$"
+        s, r = re.match(pattern, signed), re.match(pattern, request_uri)
+        if not s or not r:
+            return False
+        ports = {s.group(3), r.group(3)}
+        return (s.group(1) == r.group(1) and s.group(2).lower() == r.group(2).lower()
+                and (s.group(4) or "") == (r.group(4) or "") and None in ports and ports <= {None, "5060"})
 
 
 class UdpSide(asyncio.DatagramProtocol):

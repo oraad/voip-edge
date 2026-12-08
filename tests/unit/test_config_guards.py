@@ -125,6 +125,17 @@ def test_interhome_calls_prefer_the_home_pbx_trunk_flow():
     assert "route(TRUNK_FLOW_DIALOG);" in misc.split("route[WITHINDLG] {")[1].split("t_relay")[0]
 
 
+def test_phone_relays_keep_the_signed_request_uri():
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    # voip-stack checks a phone's Digest uri against the Request-URI it
+    # receives; rewriting the host to the PBX address makes every retry 401.
+    phone_path = invite.split("# Public phone -> its home voip-stack")[1].split("\n}\n")[0]
+    assert "route(DS_APPLY_ONNET);" in phone_path and "$ru =" not in phone_path
+    other = misc.split("route[OTHER_RELAY] {")[1].split("\n}\n")[0]
+    assert "route(DS_APPLY_ONNET);" in other and "$ru =" not in other
+
+
 def test_home_to_phone_from_rewrite_spares_tenant_domains():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     # An inter-home leg arrives with From already at the calling home's

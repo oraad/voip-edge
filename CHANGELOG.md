@@ -9,6 +9,14 @@ carry fixes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Calls and other requests relayed for registered remote phones keep the
+  phone's Request-URI. voip-stack checks a phone's Digest answer against the
+  Request-URI it receives, so the previous rewrite to the PBX address made
+  every authenticated retry fail with 401.
+
+
 ### Added
 
 - Inter-home calls reach a home PBX on the PBX's own static TCP trunk
