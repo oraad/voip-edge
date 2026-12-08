@@ -68,6 +68,8 @@ class Fake:
         self.a = a
         self.log = open(a.log, "a", buffering=1)
         self.nonce = "labnonce1234"
+        self.flow_send = None    # set while the trunk flow is up
+        self.flow_local = None
 
     def rec(self, **kv):
         self.log.write(" ".join(f"{k}={v}" for k, v in kv.items()) + "\n")
@@ -152,6 +154,20 @@ class Fake:
             contact = f"Contact: <sip:{user_of(ruri) or 'pbx'}@{a.bind}:{a.port};transport={transport}>\r\n"
             self.reply(send, msg, 180, "Ringing", contact, conn=conn)
             self.reply(send, msg, 200, "OK", contact, conn=conn)
+        elif first.startswith("SUBSCRIBE"):
+            routes = all_hdrs(msg, "record-route")
+            self.rec(event="subscribe", conn=conn, rr="yes" if routes else "no",
+                     ruri=user_of(first.split(" ")[1]))
+            self.reply(send, msg, 200, "OK", "Expires: 600\r\n" + "".join(
+                f"Record-Route: {rr}\r\n" for rr in routes) + f"Contact: <sip:pbx@{a.bind}:{a.port}>\r\n", conn=conn)
+            # A home PBX cannot reach a phone behind NAT/TLS directly: it can
+            # only notify along the route set the edge recorded, from its
+            # trusted address (the trunk flow).
+            if routes and self.flow_send is not None:
+                self.flow_send(self.notify_for(msg, routes))
+                self.rec(event="notify", sent="via-route")
+            else:
+                self.rec(event="notify", sent="impossible")
         elif first.startswith("ACK"):
             self.rec(event="ack", conn=conn, src=f"{peer[0]}:{peer[1]}")
         elif first.startswith("BYE"):
@@ -161,6 +177,21 @@ class Fake:
             self.reply(send, msg, 200, "OK", conn=conn)
         elif first.startswith("SIP/2.0"):
             pass
+
+    def notify_for(self, subscribe, routes):
+        h = hdrs(subscribe)
+        contact = re.search(r"<([^>]+)>", h.get("contact", "")).group(1)
+        body = "Messages-Waiting: yes\r\nVoice-Message: 1/0\r\n"
+        local = self.flow_local
+        return (f"NOTIFY {contact} SIP/2.0\r\n"
+                f"Via: SIP/2.0/TCP {local[0]}:{local[1]};branch=z9hG4bK{uuid.uuid4().hex[:10]};rport\r\n"
+                + "".join(f"Route: {rr}\r\n" for rr in routes) +
+                f"From: {h.get('to', '')};tag={os.getpid()}fake\r\nTo: {h.get('from', '')}\r\n"
+                f"Call-ID: {h.get('call-id', '')}\r\nCSeq: 1 NOTIFY\r\nMax-Forwards: 70\r\n"
+                f"Contact: <sip:pbx@{self.a.bind}:{self.a.port}>\r\n"
+                "Event: message-summary\r\nSubscription-State: active;expires=600\r\n"
+                f"Content-Type: application/simple-message-summary\r\nContent-Length: {len(body)}\r\n\r\n{body}"
+                ).encode()
 
     def check_digest(self, h, method, request_uri=None):
         a = self.a
@@ -250,6 +281,8 @@ async def trunk_flow(fake, a):
     def send(raw):
         writer.write(raw)
 
+    fake.flow_send, fake.flow_local = send, local
+
     async def pinger():
         cseq = 0
         call_id = f"{uuid.uuid4()}@lab"
@@ -275,6 +308,7 @@ async def trunk_flow(fake, a):
                 fake.handle(msg, send, "flow", peer)
     finally:
         task.cancel()
+        fake.flow_send = None
         fake.rec(event="flow", state="down")
 
 

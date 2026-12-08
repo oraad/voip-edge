@@ -26,6 +26,7 @@ class UAC(asyncio.DatagramProtocol):
         self.a = a
         self.queue = asyncio.Queue()
         self.done = None
+        self.notify = None
 
     def connection_made(self, tr):
         self.tr = tr
@@ -50,6 +51,14 @@ class UAC(asyncio.DatagramProtocol):
                     "Content-Length: 0\r\n\r\n").encode(), addr)
             # queue carries the real From so tests can assert rewrites
             self.queue.put_nowait("SIP/2.0 200 OK\r\nFrom: " + h.get("From", "") + "\r\n")
+        elif first.startswith("NOTIFY"):
+            h = dict(l.split(": ", 1) for l in msg.split("\r\n")[1:] if ": " in l)
+            vias = "\r\n".join(l for l in msg.split("\r\n") if l.lower().startswith("via:"))
+            self.tr.sendto((
+                "SIP/2.0 200 OK\r\n" + vias + f"\r\nFrom: {h.get('From','')}\r\n"
+                f"To: {h.get('To','')}\r\nCall-ID: {h.get('Call-ID','')}\r\nCSeq: {h.get('CSeq','')}\r\n"
+                "Content-Length: 0\r\n\r\n").encode(), addr)
+            self.notify = msg
         elif first.startswith("OPTIONS"):
             h = dict(l.split(": ", 1) for l in msg.split("\r\n")[1:] if ": " in l)
             m, cs = h.get("CSeq", "0 OPTIONS").split(" ", 1)
@@ -125,6 +134,22 @@ class UAC(asyncio.DatagramProtocol):
                 self.tr.sendto(self.build_register(auth).encode(), dest)
                 code, msg = await self.next_reply()
             print(f"RESULT={code}")
+        elif a.cmd == "subscribe":
+            uri = f"sip:{a.ruser}@{a.domain}"
+            sub = (f"SUBSCRIBE {uri} SIP/2.0\r\n"
+                   + self.base_headers("SUBSCRIBE", uri, a.touser or a.ruser, a.domain)
+                   + f"Contact: <sip:{a.user}@{a.bind}:{a.sport};transport=udp>\r\n"
+                   "Event: message-summary\r\nAccept: application/simple-message-summary\r\n"
+                   "Expires: 600\r\nContent-Length: 0\r\n\r\n")
+            self.tr.sendto(sub.encode(), dest)
+            code, _ = await self.final_reply()
+            for _ in range(50):
+                if self.notify:
+                    break
+                await asyncio.sleep(0.1)
+            waiting = re.search(r"Messages-Waiting:\s*(\w+)", self.notify or "")
+            print(f"NOTIFY={'received' if self.notify else 'none'} WAITING={waiting.group(1) if waiting else '-'}")
+            print(f"RESULT={code}")
         elif a.cmd == "listen":
             # phone side: registered already; wait for an INVITE down the flow
             code, msg = await self.next_reply(8)
@@ -198,7 +223,7 @@ class UAC(asyncio.DatagramProtocol):
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cmd", choices=["register", "invite", "listen"], required=True)
+    ap.add_argument("--cmd", choices=["register", "invite", "listen", "subscribe"], required=True)
     ap.add_argument("--edge", default="127.0.0.1:5060")
     ap.add_argument("--bind", default="127.0.0.1",
                     help="source address (use a 127.0.0.x alias to impersonate a home)")

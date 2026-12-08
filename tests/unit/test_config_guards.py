@@ -136,6 +136,18 @@ def test_phone_relays_keep_the_signed_request_uri():
     assert "route(DS_APPLY_ONNET);" in other and "$ru =" not in other
 
 
+def test_phone_subscriptions_reach_the_pbx_and_keep_the_edge_in_the_dialog():
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    other = misc.split("route[OTHER_RELAY] {")[1].split("\n}\n")[0]
+    # MWI targets the phone's own AOR, which is also in regcache; without the
+    # self-address guard the edge relays the SUBSCRIBE back to the phone.
+    assert '$rU == $fU && $rd == $fd' in other
+    assert other.index("$rU == $fU") < other.index("route(REGCACHE_LOOKUP);")
+    # NOTIFYs need the edge in the route set to reach a phone behind NAT/TLS.
+    assert 'if (is_method("SUBSCRIBE")) {\n\t\trecord_route();' in other
+    assert other.index("record_route();") < other.index("route(DS_APPLY_ONNET);")
+
+
 def test_home_to_phone_from_rewrite_spares_tenant_domains():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     # An inter-home leg arrives with From already at the calling home's

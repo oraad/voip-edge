@@ -11,6 +11,10 @@ carry fixes.
 
 ### Fixed
 
+- Remote phones receive message-waiting (MWI) notifications: a phone's
+  SUBSCRIBE to its own account now reaches the home PBX instead of being
+  relayed back to the phone's cached flow, and the edge record-routes it so
+  the PBX's NOTIFYs come back through the edge.
 - Calls and other requests relayed for registered remote phones keep the
   phone's Request-URI. voip-stack checks a phone's Digest answer against the
   Request-URI it receives, so the previous rewrite to the PBX address made

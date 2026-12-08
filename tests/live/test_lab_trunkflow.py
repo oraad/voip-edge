@@ -176,6 +176,30 @@ def test_relayed_phone_call_uses_the_pbx_listener_and_authenticates():
         ], invites
 
 
+def test_phone_mwi_subscription_gets_notify_back_through_the_edge():
+    with _edge_with_alpha_pbx(
+        "--tcp", "--trunk-flow", WG_EDGE, "--flow-bind", ALPHA_PBX_SOURCE,
+        "--options-interval", "0.5",
+    ) as env:
+        repo, fake, rpc = env.repo, env.fake, env.rpc
+        _wait_flow_up(fake)
+        assert lab.run_uac(
+            repo, "--cmd", "register", "--domain", ALPHA, "--bind", PHONE_BIND,
+            "--sport", str(PHONE_PORT),
+        ) == 200
+        lab.wait_regcache(rpc, f"alice@{ALPHA}")
+
+        result = lab.uac_fields(
+            repo, "--cmd", "subscribe", "--edge", PUBLIC_EDGE, "--bind", PHONE_BIND,
+            "--sport", str(PHONE_PORT), "--domain", ALPHA, "--ruser", "alice", "--cseq", "7",
+        )
+
+        assert result["RESULT"] == "200", result
+        assert [row["rr"] for row in _events(fake, "subscribe")] == ["yes"]
+        assert result.get("NOTIFY") == "received", result
+        assert result.get("WAITING") == "yes", result
+
+
 def test_interhome_call_without_a_trunk_flow_keeps_the_dispatcher_path():
     with _edge_with_alpha_pbx("--tcp") as env:
         repo, fake = env.repo, env.fake
