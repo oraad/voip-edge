@@ -11,6 +11,13 @@ carry fixes.
 
 ### Fixed
 
+- SRTP calls from remote phones no longer fail with 488: offers toward a
+  home PBX are forced to plain RTP/AVP (initial INVITE and in-dialog
+  re-INVITE/UPDATE), terminating the phone's SRTP at the edge. voip-stack
+  accepts only RTP/AVP/AVPF; answers re-encrypt toward the phone.
+- REGISTER parsing no longer logs `lval_assign` script errors when the
+  Contact header carries no usable expires parameter; the value is staged
+  through a `$var` before the integer cast.
 - Remote phones receive message-waiting (MWI) notifications: a phone's
   SUBSCRIBE to its own account now reaches the home PBX instead of being
   relayed back to the phone's cached flow, and the edge record-routes it so
@@ -26,6 +33,14 @@ carry fixes.
 
 ### Added
 
+- One account, several clients: regcache keeps one binding per registered
+  endpoint (`AOR|ip:port`) plus a latest-flow pointer. Requests from any
+  live binding pass the origin and in-dialog checks, unregister removes only
+  that client (`Contact: *` removes all), and incoming INVITEs fork to every
+  live binding with a per-branch send socket. Expired bindings are skipped
+  even before the htable sweep (`HTTIMER` tunes the sweep interval).
+- Console live view shows one row per registered client; park/destroy purge
+  removes binding keys as well as the AOR pointer.
 - Inter-home calls reach a home PBX on the PBX's own static TCP trunk
   connection, learned from its OPTIONS, and the calling side's in-dialog
   requests follow it. voip-stack 2026.12 trusts that connection as its trunk,
