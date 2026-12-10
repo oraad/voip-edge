@@ -48,7 +48,9 @@ def test_indialog_and_phone_media_guards_are_present():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     media = (ROOT / "kamailio" / "media.cfg").read_text()
     assert "Unknown Dialog Source" in misc
-    assert "s.substr,4,0" in misc
+    # Source pinning is a per-binding key lookup: any live binding passes.
+    assert '$fU + "@" + $fd + "|" + $si + ":" + $sp' in misc
+    assert '$fU + "@" + $fd + "|" + $si + ":" + $sp' in invite
     assert "does not match regcache flow" in invite
     assert "direction=public direction=public" in media
 

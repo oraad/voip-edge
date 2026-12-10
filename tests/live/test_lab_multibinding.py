@@ -91,6 +91,35 @@ def _edge():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _invite(repo: Path, port: int, *, ruser: str = "bob", cseq: int = 1) -> dict[str, str]:
+    return lab.uac_fields(
+        repo, "--cmd", "invite", "--edge", PUBLIC_EDGE, "--bind", BIND,
+        "--sport", str(port), "--domain", DOMAIN, "--user", "alice",
+        "--password", "secret1", "--ruser", ruser, "--auth", "--cseq", str(cseq),
+    )
+
+
+def test_invite_from_any_binding_passes_and_unregistered_source_403s():
+    with _edge() as (repo, rpc):
+        p1 = lab.free_udp_port(PORT1, host=BIND)
+        p2 = lab.free_udp_port(PORT2, host=BIND)
+        b1 = f"alice@{DOMAIN}|{BIND}:{p1}"
+
+        assert _register(repo, p1)["RESULT"] == "200"
+        assert _register(repo, p2, cseq=2)["RESULT"] == "200"
+        lab.wait_regcache(rpc, f"alice@{DOMAIN}|{BIND}:{p2}", present=True)
+
+        # both registered endpoints may originate calls
+        assert _invite(repo, p1)["RESULT"] == "200"
+        assert _invite(repo, p2, cseq=2)["RESULT"] == "200"
+
+        # an unregistered source is rejected, the other binding keeps working
+        assert _register(repo, p1, expires=0, cseq=3)["RESULT"] == "200"
+        lab.wait_regcache(rpc, b1, present=False)
+        assert _invite(repo, p1, cseq=4)["RESULT"] == "403"
+        assert _invite(repo, p2, cseq=5)["RESULT"] == "200"
+
+
 def test_two_bindings_coexist_and_unregister_is_per_client():
     with _edge() as (repo, rpc):
         p1 = lab.free_udp_port(PORT1, host=BIND)
