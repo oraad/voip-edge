@@ -191,3 +191,28 @@ def test_register_expires_parse_never_casts_a_missing_pvar():
     register = (ROOT / "kamailio" / "register.cfg").read_text()
     assert '(int)$(ct{param.value,expires})' not in register
     assert '$var(ctexp) = $(ct{param.value,expires});' in register
+
+
+def test_regcache_delivery_forks_to_every_binding():
+    cfg = (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    # append_branch(uri, duri) is a corex export, not tm's, on Kamailio 6.1
+    assert 'loadmodule "corex.so"' in cfg
+    assert "route[REGCACHE_FORK]" in invite
+    # corex append_branch() takes the current $du; the fork swaps it per
+    # binding and restores the primary (the 2-arg form is (uri, q), not duri)
+    fork = invite.split("route[REGCACHE_FORK]")[1].split("\n}\n")[0]
+    assert "$var(bflow) = $sht(regcache=>$var(kk));" in fork  # expiry-aware
+    assert "$du = $var(bflow);" in fork and "append_branch();" in fork
+    assert "$du = $var(primary_du);" in fork
+    assert 't_on_branch("REG_DELIVER_BRANCH")' in invite
+    assert "branch_route[REG_DELIVER_BRANCH]" in invite
+    # fork iterates the AOR that matched, not blindly the R-URI user
+    assert invite.count("$avp(reg_aor_hit)") >= 3
+    # socket picked per branch, all three transports
+    branch = invite.split("branch_route[REG_DELIVER_BRANCH]")[1]
+    for sock in ('"tls:" + PUBIP + ":5061"', '"tcp:" + PUBIP + ":5060"', '"udp:" + PUBIP + ":5060"'):
+        assert sock in branch
+    # REGPING must not double-ping the pointer
+    assert "{s.select,1,|}" in misc

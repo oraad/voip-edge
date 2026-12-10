@@ -10,6 +10,8 @@ Run with ``./tests/live/run-live.sh`` (marker ``live``).
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -71,7 +73,11 @@ def _edge():
                 database, 11, f"sip:127.0.0.1:{port};transport=udp"
             )
         sock = work / "console_rpc.sock"
-        kam = lab.start_kamailio(repo, work, database, sock)
+        # CACHEGRACE=0: expiry tests need bindings to die at their Expires,
+        # not 60s later (the production grace keeps flows briefly usable).
+        # HTTIMER=1: sweep expired cells every second, not every 20s.
+        kam = lab.start_kamailio(repo, work, database, sock,
+                                 extra_defs=("CACHEGRACE=0", "HTTIMER=1"))
         fake = lab.start_fake(repo, work / "home1.log", port)
         yield repo, UnixDatagramRPC(str(sock), timeout_ms=5000)
     except BaseException:
@@ -118,6 +124,99 @@ def test_invite_from_any_binding_passes_and_unregistered_source_403s():
         lab.wait_regcache(rpc, b1, present=False)
         assert _invite(repo, p1, cseq=4)["RESULT"] == "403"
         assert _invite(repo, p2, cseq=5)["RESULT"] == "200"
+
+
+def _home_invite(repo: Path, ruser: str = "alice") -> dict[str, str]:
+    return lab.uac_fields(
+        repo, "--cmd", "invite", "--edge", WG_EDGE, "--bind", TRUSTED_SOURCE,
+        "--domain", DOMAIN, "--user", "201", "--ruser", ruser,
+    )
+
+
+def _listen(repo: Path, port: int) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, str(lab.LOCAL_ASSETS / "uac.py"),
+         "--cmd", "listen", "--bind", BIND, "--sport", str(port),
+         "--domain", DOMAIN],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+
+
+def _drain(proc: subprocess.Popen, timeout: float = 12.0) -> str:
+    try:
+        return proc.communicate(timeout=timeout)[0]
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.communicate()[0]
+
+
+def test_incoming_invite_forks_to_all_bindings():
+    with _edge() as (repo, rpc):
+        p1 = lab.free_udp_port(PORT1, host=BIND)
+        p2 = lab.free_udp_port(PORT2, host=BIND)
+        assert _register(repo, p1)["RESULT"] == "200"
+        assert _register(repo, p2, cseq=2)["RESULT"] == "200"
+        lab.wait_regcache(rpc, f"alice@{DOMAIN}|{BIND}:{p2}", present=True)
+
+        l1, l2 = _listen(repo, p1), _listen(repo, p2)
+        try:
+            time.sleep(0.5)  # let both listeners bind
+            result = _home_invite(repo)
+            assert result["RESULT"] == "200", result
+            out1, out2 = _drain(l1), _drain(l2)
+            assert "RECEIVED=INVITE" in out1, out1
+            assert "RECEIVED=INVITE" in out2, out2
+        finally:
+            for proc in (l1, l2):
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def test_expired_binding_is_not_forked():
+    with _edge() as (repo, rpc):
+        p1 = lab.free_udp_port(PORT1, host=BIND)
+        p2 = lab.free_udp_port(PORT2, host=BIND)
+        assert _register(repo, p1, expires=2)["RESULT"] == "200"
+        assert _register(repo, p2, cseq=2)["RESULT"] == "200"
+        lab.wait_regcache(rpc, f"alice@{DOMAIN}|{BIND}:{p1}", present=False)
+
+        l1, l2 = _listen(repo, p1), _listen(repo, p2)
+        try:
+            time.sleep(0.5)
+            result = _home_invite(repo)
+            assert result["RESULT"] == "200", result
+            out1, out2 = _drain(l1), _drain(l2)
+            assert "RECEIVED=INVITE" not in out1, out1
+            assert "RESULT=TIMEOUT" in out1, out1
+            assert "RECEIVED=INVITE" in out2, out2
+        finally:
+            for proc in (l1, l2):
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def test_pointer_drop_falls_back_to_live_binding():
+    with _edge() as (repo, rpc):
+        p1 = lab.free_udp_port(PORT1, host=BIND)
+        p2 = lab.free_udp_port(PORT2, host=BIND)
+        assert _register(repo, p1)["RESULT"] == "200"
+        assert _register(repo, p2, cseq=2)["RESULT"] == "200"
+        lab.wait_regcache(rpc, f"alice@{DOMAIN}|{BIND}:{p2}", present=True)
+        # unregister the latest client: the pointer goes, binding 1 lives
+        assert _register(repo, p2, expires=0, cseq=3)["RESULT"] == "200"
+        flat = lab.wait_regcache(rpc, f"alice@{DOMAIN}", present=False)
+        assert f"alice@{DOMAIN}|{BIND}:{p1}" in flat, sorted(flat)
+
+        l1 = _listen(repo, p1)
+        try:
+            time.sleep(0.5)
+            result = _home_invite(repo)
+            assert result["RESULT"] == "200", result
+            out1 = _drain(l1)
+            assert "RECEIVED=INVITE" in out1, out1
+        finally:
+            if l1.poll() is None:
+                l1.kill()
 
 
 def test_two_bindings_coexist_and_unregister_is_per_client():

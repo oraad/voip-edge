@@ -167,7 +167,7 @@ WITHINDLG check becomes the same key lookup; on null → `sl_send_reply("403", "
 
 **Interfaces:**
 - Consumes: binding keys (Task 1), any-binding checks (Task 2).
-- Produces: `$avp(reg_aor_hit)` = AOR that matched in REGCACHE_LOOKUP (rU first, then tU, then binding-scan fallback). `route[REGCACHE_FORK]` appends one branch per extra live binding via `append_branch($ru, $shtitval(rf))` and arms `t_on_branch("REG_DELIVER_BRANCH")`. `branch_route[REG_DELIVER_BRANCH]` sets `$fs` from `$du` transport: tls → `tls:PUBIP:5061`, tcp → `tcp:PUBIP:5060`, else `udp:PUBIP:5060`.
+- Produces: `$avp(reg_aor_hit)` = AOR that matched in REGCACHE_LOOKUP (rU first, then tU, then binding-scan fallback). `route[REGCACHE_FORK]` swaps `$du` per extra live binding (expiry-aware keyed re-read) and calls corex `append_branch()`, restoring the primary `$du`; arms `t_on_branch("REG_DELIVER_BRANCH")`. `branch_route[REG_DELIVER_BRANCH]` sets `$fs` from `$du` transport: tls → `tls:PUBIP:5061`, tcp → `tcp:PUBIP:5060`, else `udp:PUBIP:5060`. Requires `loadmodule "corex.so"` (append_branch is a corex export on 6.1; its 2-arg form is (uri, q), not duri). `HTTIMER` define (default 20) sets htable `timer_interval` so the lab can sweep expired cells fast.
 
 - [ ] **Step 1: Write failing guards**:
 
@@ -176,7 +176,7 @@ def test_regcache_delivery_forks_to_every_binding():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     misc = (ROOT / "kamailio" / "misc.cfg").read_text()
     assert "route[REGCACHE_FORK]" in invite
-    assert "append_branch($ru, $shtitval(rf))" in invite
+    assert "append_branch();" in invite
     assert 't_on_branch("REG_DELIVER_BRANCH")' in invite
     assert "branch_route[REG_DELIVER_BRANCH]" in invite
     # fork iterates the AOR that matched, not blindly the R-URI user
@@ -197,16 +197,24 @@ def test_regcache_delivery_forks_to_every_binding():
 
 ```
 route[REGCACHE_FORK] {
+	$var(primary_du) = $du;
 	sht_iterator_start("rf", "regcache");
 	while (sht_iterator_next("rf")) {
 		$var(kk) = $shtitkey(rf);
 		if ($(var(kk){s.select,0,|}) == $avp(reg_aor_hit)
 				&& $var(kk) != $avp(reg_aor_hit)
 				&& $shtitval(rf) != $avp(flow)) {
-			append_branch($ru, $shtitval(rf));
+			# Keyed re-read: the iterator can still see a cell whose expiry
+			# passed but the sweep timer has not removed yet.
+			$var(bflow) = $sht(regcache=>$var(kk));
+			if ($var(bflow) != $null) {
+				$du = $var(bflow);
+				append_branch();
+			}
 		}
 	}
 	sht_iterator_end("rf");
+	$du = $var(primary_du);
 	t_on_branch("REG_DELIVER_BRANCH");
 }
 ```
