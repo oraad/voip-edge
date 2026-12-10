@@ -216,3 +216,22 @@ def test_regcache_delivery_forks_to_every_binding():
         assert sock in branch
     # REGPING must not double-ping the pointer
     assert "{s.select,1,|}" in misc
+
+
+def test_pbx_bound_offers_force_plain_rtp():
+    media = (ROOT / "kamailio" / "media.cfg").read_text()
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    replies = (ROOT / "kamailio" / "replies.cfg").read_text()
+    assert '$avp(to_pbx) == 1' in media and '" RTP/AVP"' in media
+    assert '$var(pbxkey) = $ci + "|pbx"' in media
+    assert '$sht(rtpcache=>$var(pbxkey))' in media
+    # phone path selects the PBX destination before the media offer
+    phone = invite.split("# Public phone -> its home voip-stack")[1].split("\n}\n")[0]
+    assert phone.index("route(DS_APPLY_ONNET)") < phone.index("route(MEDIA_OFFER)")
+    assert "$avp(to_pbx) = 1" in invite.split("route[DS_APPLY_ONNET]")[1]
+    # re-INVITE toward the overlay uses the pbx variant when present
+    assert "$var(pbxkey)" in misc and "$var(oflags)" in misc
+    # answers keep base flags only: rtpengine re-encrypts toward the phone
+    answer = replies.split("onreply_route[INVITE_REPLY]")[1].split("\n}\n")[0]
+    assert "RTP/AVP" not in answer
