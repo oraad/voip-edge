@@ -114,6 +114,9 @@ def build_regcache_view(dump: Any) -> list[dict[str, Any]]:
     for key in sorted(flat, key=str.lower):
         entry = flat[key]
         aor, binding_sep, _binding = str(key).partition("|")
+        if "#" in aor:
+            # instance -> binding map (RFC 5626), not a registered client
+            continue
         user, separator, domain = aor.partition("@")
         if not separator:
             user, domain = aor, ""

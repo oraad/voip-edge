@@ -185,6 +185,14 @@ def test_regcache_stores_per_binding_keys_and_a_latest_pointer():
     # unregister drops only its own binding; pointer only when it matches
     assert '$sht(regcache=>$var(bkey)) = $null;' in replies
     assert '$sht(regcache=>$avp(reg_aor)) == $avp(reg_flow)' in replies
+    # wildcard flag comes from the request: the 200 lists remaining bindings
+    assert '$avp(reg_star) = 1;' in register
+    assert 'if ($avp(reg_star) == 1)' in replies
+    assert 'if ($ct == "*")' not in replies
+    # RFC 5626 instance replaces the same device's old binding
+    assert '$avp(reg_instance) = $(ct{param.value,+sip.instance});' in register
+    assert '$var(ikey) = $avp(reg_aor) + "#" + $avp(reg_instance);' in replies
+    assert '$sht(regcache=>$var(oldb)) = $null;' in replies
 
 
 def test_register_expires_parse_never_casts_a_missing_pvar():
@@ -226,6 +234,10 @@ def test_pbx_bound_offers_force_plain_rtp():
     assert '$avp(to_pbx) == 1' in media and '" RTP/AVP"' in media
     assert '$var(pbxkey) = $ci + "|pbx"' in media
     assert '$sht(rtpcache=>$var(pbxkey))' in media
+    # home->phone calls store the variant too: the phone's re-INVITE toward
+    # the PBX must stay plain RTP even though the first offer faced a phone
+    offer = media.split("route[MEDIA_OFFER]")[1].split("\n}\n")[0]
+    assert '$avp(to_pbx) == 1 || $var(o_trusted) == 1' in offer
     # phone path selects the PBX destination before the media offer
     phone = invite.split("# Public phone -> its home voip-stack")[1].split("\n}\n")[0]
     assert phone.index("route(DS_APPLY_ONNET)") < phone.index("route(MEDIA_OFFER)")

@@ -760,9 +760,11 @@ def _residual_keys(rpc: Any, domain: str) -> list[str]:
     dump = rpc.call("htable.dump", ["regcache"])
     flat = flatten_htable_dump(dump)
     suffix = f"@{domain}"
-    # Binding keys are AOR|ip:port; the AOR part decides the domain.
+    # Binding keys are AOR|ip:port, instance maps AOR#instance; the AOR
+    # part before either separator decides the domain.
     return sorted(
-        key for key in flat if key.partition("|")[0].endswith(suffix)
+        key for key in flat
+        if key.replace("#", "|").partition("|")[0].endswith(suffix)
     )
 
 

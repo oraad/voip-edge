@@ -24,6 +24,7 @@ from console.rpc import UnixDatagramRPC
 from tests.live import lab
 
 DOMAIN = "sip.alpha.home.example.net"
+BETA = "sip.beta.home.example.net"
 BIND = "127.0.0.21"
 PORT1 = 5341
 PORT2 = 5342
@@ -39,10 +40,11 @@ pytestmark = [
 
 
 def _register(repo: Path, port: int, *, expires: int = 600, cseq: int = 1,
-              extra: tuple[str, ...] = ()) -> dict[str, str]:
+              extra: tuple[str, ...] = (), user: str = "alice",
+              domain: str = DOMAIN) -> dict[str, str]:
     return lab.uac_fields(
-        repo, "--cmd", "register", "--user", "alice", "--password", "secret1",
-        "--domain", DOMAIN, "--bind", BIND, "--sport", str(port),
+        repo, "--cmd", "register", "--user", user, "--password", "secret1",
+        "--domain", domain, "--bind", BIND, "--sport", str(port),
         "--expires", str(expires), "--cseq", str(cseq), *extra,
     )
 
@@ -79,7 +81,7 @@ def _edge():
         kam = lab.start_kamailio(repo, work, database, sock,
                                  extra_defs=("CACHEGRACE=0", "HTTIMER=1"))
         fake = lab.start_fake(repo, work / "home1.log", port)
-        yield repo, UnixDatagramRPC(str(sock), timeout_ms=5000)
+        yield repo, UnixDatagramRPC(str(sock), timeout_ms=5000), work, database
     except BaseException:
         if kam is not None:
             print("---- kamailio.log (tail) ----")
@@ -106,7 +108,7 @@ def _invite(repo: Path, port: int, *, ruser: str = "bob", cseq: int = 1) -> dict
 
 
 def test_invite_from_any_binding_passes_and_unregistered_source_403s():
-    with _edge() as (repo, rpc):
+    with _edge() as (repo, rpc, work, database):
         p1 = lab.free_udp_port(PORT1, host=BIND)
         p2 = lab.free_udp_port(PORT2, host=BIND)
         b1 = f"alice@{DOMAIN}|{BIND}:{p1}"
@@ -151,7 +153,7 @@ def _drain(proc: subprocess.Popen, timeout: float = 12.0) -> str:
 
 
 def test_incoming_invite_forks_to_all_bindings():
-    with _edge() as (repo, rpc):
+    with _edge() as (repo, rpc, work, database):
         p1 = lab.free_udp_port(PORT1, host=BIND)
         p2 = lab.free_udp_port(PORT2, host=BIND)
         assert _register(repo, p1)["RESULT"] == "200"
@@ -173,7 +175,7 @@ def test_incoming_invite_forks_to_all_bindings():
 
 
 def test_expired_binding_is_not_forked():
-    with _edge() as (repo, rpc):
+    with _edge() as (repo, rpc, work, database):
         p1 = lab.free_udp_port(PORT1, host=BIND)
         p2 = lab.free_udp_port(PORT2, host=BIND)
         assert _register(repo, p1, expires=2)["RESULT"] == "200"
@@ -196,7 +198,7 @@ def test_expired_binding_is_not_forked():
 
 
 def test_pointer_drop_falls_back_to_live_binding():
-    with _edge() as (repo, rpc):
+    with _edge() as (repo, rpc, work, database):
         p1 = lab.free_udp_port(PORT1, host=BIND)
         p2 = lab.free_udp_port(PORT2, host=BIND)
         assert _register(repo, p1)["RESULT"] == "200"
@@ -219,8 +221,33 @@ def test_pointer_drop_falls_back_to_live_binding():
                 l1.kill()
 
 
+def test_reregister_from_new_address_replaces_same_instance_binding():
+    with _edge() as (repo, rpc, work, database):
+        p1 = lab.free_udp_port(PORT1, host=BIND)
+        p2 = lab.free_udp_port(PORT2, host=BIND)
+        b1 = f"alice@{DOMAIN}|{BIND}:{p1}"
+        b2 = f"alice@{DOMAIN}|{BIND}:{p2}"
+        inst1 = "<urn:uuid:lab-device-1>"
+
+        assert _register(repo, p1, extra=("--instance", inst1))["RESULT"] == "200"
+        lab.wait_regcache(rpc, b1, present=True)
+        # same device, new address: the old binding must not stay trusted
+        assert _register(repo, p2, cseq=2, extra=("--instance", inst1))["RESULT"] == "200"
+        flat = lab.wait_regcache(rpc, b1, present=False)
+        assert b2 in flat, sorted(flat)
+        assert _invite(repo, p1, cseq=3)["RESULT"] == "403"
+        assert _invite(repo, p2, cseq=4)["RESULT"] == "200"
+
+        # a different device on the same account keeps its own binding
+        p3 = lab.free_udp_port(PORT2 + 1, host=BIND)
+        assert _register(repo, p3, cseq=5,
+                         extra=("--instance", "<urn:uuid:lab-device-2>"))["RESULT"] == "200"
+        flat = lab.wait_regcache(rpc, f"alice@{DOMAIN}|{BIND}:{p3}", present=True)
+        assert b2 in flat, sorted(flat)
+
+
 def test_two_bindings_coexist_and_unregister_is_per_client():
-    with _edge() as (repo, rpc):
+    with _edge() as (repo, rpc, work, database):
         p1 = lab.free_udp_port(PORT1, host=BIND)
         p2 = lab.free_udp_port(PORT2, host=BIND)
         b1 = f"alice@{DOMAIN}|{BIND}:{p1}"
@@ -238,9 +265,26 @@ def test_two_bindings_coexist_and_unregister_is_per_client():
         assert b2 in flat, sorted(flat)
         assert f"alice@{DOMAIN}" in flat, sorted(flat)
 
-        # Contact: * removes every binding of the AOR
-        assert _register(repo, p1, cseq=4)["RESULT"] == "200"
-        assert _register(repo, p2, cseq=5)["RESULT"] == "200"
-        lab.wait_regcache(rpc, b2, present=True)
-        assert _register(repo, p1, cseq=6, extra=("--unregister-all",))["RESULT"] == "200"
-        _wait_no_keys(rpc, f"alice@{DOMAIN}")
+        # Contact: * removes every binding of the AOR, other accounts live
+        pb = lab.free_udp_port(5343, host=BIND)
+        port_b = lab.free_udp_port(5191)
+        if port_b != 5191:
+            lab.set_dispatcher_destination(
+                database, 12, f"sip:127.0.0.1:{port_b};transport=udp"
+            )
+            rpc.call("dispatcher.reload")
+        fake_b = lab.start_fake(repo, work / "home2.log", port_b, user="bob")
+        try:
+            assert _register(repo, pb, user="bob", domain=BETA)["RESULT"] == "200"
+            bob_key = f"bob@{BETA}|{BIND}:{pb}"
+            lab.wait_regcache(rpc, bob_key, present=True)
+
+            assert _register(repo, p1, cseq=4)["RESULT"] == "200"
+            assert _register(repo, p2, cseq=5)["RESULT"] == "200"
+            lab.wait_regcache(rpc, b2, present=True)
+            assert _register(repo, p1, cseq=6, extra=("--unregister-all",))["RESULT"] == "200"
+            _wait_no_keys(rpc, f"alice@{DOMAIN}")
+            flat = lab.regcache(rpc)
+            assert bob_key in flat, sorted(flat)
+        finally:
+            lab.stop_fake(fake_b)

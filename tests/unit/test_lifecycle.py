@@ -297,7 +297,8 @@ def test_purge_verify_zero_gate_retries_then_errors(env):
 
 def test_purge_regcache_covers_binding_keys(env):
     binding = f"1001@{DOMAIN_A}|198.51.100.7:5060"
-    live = {f"1001@{DOMAIN_A}", binding, f"2002@{DOMAIN_B}"}
+    instance = f'1001@{DOMAIN_A}#"<urn:uuid:dev1>"'
+    live = {f"1001@{DOMAIN_A}", binding, instance, f"2002@{DOMAIN_B}"}
 
     def dump(params=None):
         return buckets(sorted(live))
@@ -311,7 +312,7 @@ def test_purge_regcache_covers_binding_keys(env):
 
     deleted = purge_regcache(env.fake, DOMAIN_A)
 
-    assert sorted(deleted) == sorted([f"1001@{DOMAIN_A}", binding])
+    assert sorted(deleted) == sorted([f"1001@{DOMAIN_A}", binding, instance])
     assert live == {f"2002@{DOMAIN_B}"}
 
 

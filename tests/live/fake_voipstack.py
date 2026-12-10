@@ -69,6 +69,7 @@ class Fake:
         self.log = open(a.log, "a", buffering=1)
         self.nonce = "labnonce1234"
         self.reg_flows = {}      # user -> (ip, port, conn) of its REGISTER
+        self.bindings = {}       # user -> {contact_uri: expires}, like voip-stack
         self.flow_send = None    # set while the trunk flow is up
         self.flow_local = None
 
@@ -120,11 +121,30 @@ class Fake:
             if self.check_digest(h, "REGISTER"):
                 # voip-stack identifies later SUBSCRIBE/MESSAGE/PUBLISH by the
                 # exact flow (address, port, transport) that registered.
-                self.reg_flows[user_of(h.get("to", ""))] = (peer[0], peer[1], conn)
-                contact = h.get("contact", "")
-                extra = f"Contact: {contact}\r\nExpires: 600\r\n" if contact else "Expires: 600\r\n"
+                user = user_of(h.get("to", ""))
+                self.reg_flows[user] = (peer[0], peer[1], conn)
+                # Like sip_registrar.py: the 200 lists the bindings that
+                # REMAIN, not the request's Contact. A wildcard unregister
+                # leaves none, so the reply carries no Contact at all.
+                contact = h.get("contact", "").strip()
+                expires = int(h.get("expires", "600") or 600)
+                m = re.search(r"expires=(\d+)", contact)
+                if m:
+                    expires = int(m.group(1))
+                book = self.bindings.setdefault(user, {})
+                uri_m = re.search(r"<([^>]+)>", contact)
+                uri = uri_m.group(1) if uri_m else contact.split(";")[0]
+                if contact == "*":
+                    book.clear()
+                elif expires > 0:
+                    book[uri] = expires
+                else:
+                    book.pop(uri, None)
+                extra = "".join(
+                    f"Contact: <{u}>;expires={e}\r\n" for u, e in book.items()
+                )
                 self.reply(send, msg, 200, "OK", extra, conn=conn)
-                self.rec(event="register", result="ok", user=user_of(h.get("to", "")))
+                self.rec(event="register", result="ok", user=user)
             else:
                 self.reply(send, msg, 403, "Forbidden", conn=conn)
                 self.rec(event="register", result="baddigest")

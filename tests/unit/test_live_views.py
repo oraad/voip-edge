@@ -136,6 +136,12 @@ MULTIBINDING_DUMP = [
                     "value": "sip:198.51.100.20:9999;transport=udp",
                 }
             },
+            {
+                "item": {
+                    "name": 'mobile1@sip.alpha.home.example.net#"<urn:uuid:dev1>"',
+                    "value": "mobile1@sip.alpha.home.example.net|198.51.100.20:9999",
+                }
+            },
         ],
     },
     {
@@ -158,8 +164,9 @@ def test_regcache_view_shows_one_row_per_binding_and_hides_redundant_pointer():
     assert {r["transport"] for r in mobile} == {"tls", "udp"}
     assert all(r["domain"] == "sip.alpha.home.example.net" for r in mobile)
     assert all(r["user"] == "mobile1" for r in mobile)
-    # pointer-only AOR keeps its row
+    # pointer-only AOR keeps its row; instance-map keys are not clients
     assert any(r["aor"] == "garden@sip.beta.home.example.net" for r in rows)
+    assert not [r for r in rows if "#" in r["aor"]]
 
 
 # ---------------------------------------------------------------------------

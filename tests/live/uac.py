@@ -93,7 +93,8 @@ class UAC(asyncio.DatagramProtocol):
         if a.unregister_all:
             contact = "Contact: *\r\n"
         else:
-            contact = f"Contact: <sip:{a.user}@{a.bind}:{a.sport};transport=udp>;expires={a.expires}\r\n"
+            instance = f';+sip.instance="{a.instance}"' if a.instance else ""
+            contact = f"Contact: <sip:{a.user}@{a.bind}:{a.sport};transport=udp>;expires={a.expires}{instance}\r\n"
         req = (f"REGISTER sip:{a.domain} SIP/2.0\r\n"
                + self.base_headers("REGISTER", f"sip:{a.domain}", a.user, a.domain)
                + contact + auth
@@ -246,6 +247,8 @@ async def main():
                     help="after a 200 to INVITE, ACK and send BYE along the route set")
     ap.add_argument("--unregister-all", action="store_true",
                     help="REGISTER with Contact: * and Expires: 0 (remove all bindings)")
+    ap.add_argument("--instance", default="",
+                    help="+sip.instance URN for the Contact (RFC 5626 device id)")
     a = ap.parse_args()
     if a.unregister_all:
         a.expires = 0
