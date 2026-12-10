@@ -90,7 +90,10 @@ class UAC(asyncio.DatagramProtocol):
 
     def build_register(self, auth=""):
         a = self.a
-        contact = f"Contact: <sip:{a.user}@{a.bind}:{a.sport};transport=udp>;expires={a.expires}\r\n"
+        if a.unregister_all:
+            contact = "Contact: *\r\n"
+        else:
+            contact = f"Contact: <sip:{a.user}@{a.bind}:{a.sport};transport=udp>;expires={a.expires}\r\n"
         req = (f"REGISTER sip:{a.domain} SIP/2.0\r\n"
                + self.base_headers("REGISTER", f"sip:{a.domain}", a.user, a.domain)
                + contact + auth
@@ -241,7 +244,11 @@ async def main():
                     help="answer a 401 on INVITE with digest credentials")
     ap.add_argument("--bye", action="store_true",
                     help="after a 200 to INVITE, ACK and send BYE along the route set")
+    ap.add_argument("--unregister-all", action="store_true",
+                    help="REGISTER with Contact: * and Expires: 0 (remove all bindings)")
     a = ap.parse_args()
+    if a.unregister_all:
+        a.expires = 0
     loop = asyncio.get_running_loop()
     tr, proto = await loop.create_datagram_endpoint(lambda: UAC(a), local_addr=(a.bind, a.sport))
     proto.tr = tr

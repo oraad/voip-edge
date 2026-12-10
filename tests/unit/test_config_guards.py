@@ -172,3 +172,20 @@ def test_rtpe_flags_generate_rtcp_for_homer_stats():
     assert '$sht(rtpcache=>$ci) = "replace-origin replace-session-connection ICE=remove generate-RTCP"' in media
     assert "force-transcoding" not in media
     assert 'DEB_BUILD_PROFILES="pkg.ngcp-rtpengine.nobcg729"' in dockerfile
+
+
+def test_regcache_stores_per_binding_keys_and_a_latest_pointer():
+    register = (ROOT / "kamailio" / "register.cfg").read_text()
+    replies = (ROOT / "kamailio" / "replies.cfg").read_text()
+    assert '$avp(reg_hp)' in register                      # ip:port captured
+    assert '$avp(reg_aor) + "|" + $avp(reg_hp)' in replies  # binding key
+    assert replies.count('$shtex(regcache=>') >= 2           # binding + pointer TTLs
+    # unregister drops only its own binding; pointer only when it matches
+    assert '$sht(regcache=>$var(bkey)) = $null;' in replies
+    assert '$sht(regcache=>$avp(reg_aor)) == $avp(reg_flow)' in replies
+
+
+def test_register_expires_parse_never_casts_a_missing_pvar():
+    register = (ROOT / "kamailio" / "register.cfg").read_text()
+    assert '(int)$(ct{param.value,expires})' not in register
+    assert '$var(ctexp) = $(ct{param.value,expires});' in register
