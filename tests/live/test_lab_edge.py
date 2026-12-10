@@ -165,9 +165,11 @@ def test_live_park_restore_journey():
             == 0
         )
 
-        # regcache holds no AOR for the parked domain
+        # regcache holds no AOR for the parked domain (pointer or binding)
         flat = lab.regcache(rpc)
-        assert not [key for key in flat if key.endswith(f"@{DOMAIN}")], flat
+        assert not [
+            key for key in flat if key.partition("|")[0].endswith(f"@{DOMAIN}")
+        ], flat
 
         # mtree reload took effect: a new REGISTER for the domain is 403
         assert lab.register(repo, domain=DOMAIN, bind=BIND, cseq=10) == 403

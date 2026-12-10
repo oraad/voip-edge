@@ -101,30 +101,42 @@ def build_regcache_view(dump: Any) -> list[dict[str, Any]]:
     ``flow``, ``transport`` and an optional raw ``expires`` (usually ``None``
     on 6.1.5).  There is intentionally no ``expires_in``/countdown; expiry is
     enforced by ``$shtex`` + ``autoexpire``, not displayed as a timer.
+
+    Keys come in two shapes: ``AOR|ip:port`` (one per registered client) and
+    the plain ``AOR`` pointer to the latest flow.  Binding keys yield one row
+    per client; the pointer row is shown only when no binding rows exist for
+    that AOR, so a client is never listed twice.
     """
     flat = flatten_htable_dump(dump)
     rows: list[dict[str, Any]] = []
-    for aor in sorted(flat, key=str.lower):
-        entry = flat[aor]
-        user, separator, domain = str(aor).partition("@")
+    pointer_rows: list[dict[str, Any]] = []
+    bound_aors: set[str] = set()
+    for key in sorted(flat, key=str.lower):
+        entry = flat[key]
+        aor, binding_sep, _binding = str(key).partition("|")
+        user, separator, domain = aor.partition("@")
         if not separator:
-            user, domain = str(aor), ""
+            user, domain = aor, ""
         prefix, suffix = _split_domain(domain)
         flow = entry.get("value", "")
-        rows.append(
-            {
-                "aor": str(aor),
-                "user": user,
-                "domain": domain,
-                "domain_prefix": prefix,
-                "suffix": suffix,
-                "domain_suffix": suffix,
-                "flow": flow,
-                "transport": _transport_from_flow(flow),
-                # Diagnostic only; never rendered as a countdown (plan §3.8).
-                "expires": entry.get("expires"),
-            }
-        )
+        row = {
+            "aor": aor,
+            "user": user,
+            "domain": domain,
+            "domain_prefix": prefix,
+            "suffix": suffix,
+            "domain_suffix": suffix,
+            "flow": flow,
+            "transport": _transport_from_flow(flow),
+            # Diagnostic only; never rendered as a countdown (plan §3.8).
+            "expires": entry.get("expires"),
+        }
+        if binding_sep:
+            rows.append(row)
+            bound_aors.add(aor)
+        else:
+            pointer_rows.append(row)
+    rows.extend(row for row in pointer_rows if row["aor"] not in bound_aors)
     return rows
 
 

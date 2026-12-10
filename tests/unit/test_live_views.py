@@ -113,6 +113,55 @@ def test_regcache_handles_plain_keys_and_empty_input():
     assert view[0]["suffix"] == ""
 
 
+MULTIBINDING_DUMP = [
+    {
+        "entry": 0,
+        "size": 3,
+        "slot": [
+            {
+                "item": {
+                    "name": "mobile1@sip.alpha.home.example.net|198.51.100.20:2416",
+                    "value": "sip:198.51.100.20:2416;transport=tls",
+                }
+            },
+            {
+                "item": {
+                    "name": "mobile1@sip.alpha.home.example.net|198.51.100.20:9999",
+                    "value": "sip:198.51.100.20:9999;transport=udp",
+                }
+            },
+            {
+                "item": {
+                    "name": "mobile1@sip.alpha.home.example.net",
+                    "value": "sip:198.51.100.20:9999;transport=udp",
+                }
+            },
+        ],
+    },
+    {
+        "entry": 1,
+        "size": 1,
+        "slot": {
+            "item": {
+                "name": "garden@sip.beta.home.example.net",
+                "value": "sip:198.51.100.21:43774;transport=tcp",
+            }
+        },
+    },
+]
+
+
+def test_regcache_view_shows_one_row_per_binding_and_hides_redundant_pointer():
+    rows = build_regcache_view(MULTIBINDING_DUMP)
+    mobile = [r for r in rows if r["aor"] == "mobile1@sip.alpha.home.example.net"]
+    assert len(mobile) == 2
+    assert {r["transport"] for r in mobile} == {"tls", "udp"}
+    assert all(r["domain"] == "sip.alpha.home.example.net" for r in mobile)
+    assert all(r["user"] == "mobile1" for r in mobile)
+    # pointer-only AOR keeps its row
+    assert any(r["aor"] == "garden@sip.beta.home.example.net" for r in rows)
+
+
 # ---------------------------------------------------------------------------
 # dispatcher flags
 # ---------------------------------------------------------------------------
