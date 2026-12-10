@@ -9,6 +9,8 @@ carry fixes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
 ### Fixed
 
 - SRTP calls from remote phones no longer fail with 488: offers toward a
@@ -36,9 +38,12 @@ carry fixes.
 - One account, several clients: regcache keeps one binding per registered
   endpoint (`AOR|ip:port`) plus a latest-flow pointer. Requests from any
   live binding pass the origin and in-dialog checks, unregister removes only
-  that client (`Contact: *` removes all), and incoming INVITEs fork to every
-  live binding with a per-branch send socket. Expired bindings are skipped
-  even before the htable sweep (`HTTIMER` tunes the sweep interval).
+  that client (`Contact: *` removes all, detected on the request because the
+  200 lists remaining bindings), and incoming INVITEs fork to every live
+  binding with a per-branch send socket. A re-REGISTER carrying the same
+  `+sip.instance` replaces that device's old binding, so a reused NAT
+  address loses trust at once. Expired bindings are skipped even before the
+  htable sweep (`HTTIMER` tunes the sweep interval).
 - Console live view shows one row per registered client; park/destroy purge
   removes binding keys as well as the AOR pointer.
 - Inter-home calls reach a home PBX on the PBX's own static TCP trunk
