@@ -48,7 +48,9 @@ def test_indialog_and_phone_media_guards_are_present():
     invite = (ROOT / "kamailio" / "invite.cfg").read_text()
     media = (ROOT / "kamailio" / "media.cfg").read_text()
     assert "Unknown Dialog Source" in misc
-    assert "s.substr,4,0" in misc
+    # Source pinning is a per-binding key lookup: any live binding passes.
+    assert '$fU + "@" + $fd + "|" + $si + ":" + $sp' in misc
+    assert '$fU + "@" + $fd + "|" + $si + ":" + $sp' in invite
     assert "does not match regcache flow" in invite
     assert "direction=public direction=public" in media
 
@@ -172,3 +174,76 @@ def test_rtpe_flags_generate_rtcp_for_homer_stats():
     assert '$sht(rtpcache=>$ci) = "replace-origin replace-session-connection ICE=remove generate-RTCP"' in media
     assert "force-transcoding" not in media
     assert 'DEB_BUILD_PROFILES="pkg.ngcp-rtpengine.nobcg729"' in dockerfile
+
+
+def test_regcache_stores_per_binding_keys_and_a_latest_pointer():
+    register = (ROOT / "kamailio" / "register.cfg").read_text()
+    replies = (ROOT / "kamailio" / "replies.cfg").read_text()
+    assert '$avp(reg_hp)' in register                      # ip:port captured
+    assert '$avp(reg_aor) + "|" + $avp(reg_hp)' in replies  # binding key
+    assert replies.count('$shtex(regcache=>') >= 2           # binding + pointer TTLs
+    # unregister drops only its own binding; pointer only when it matches
+    assert '$sht(regcache=>$var(bkey)) = $null;' in replies
+    assert '$sht(regcache=>$avp(reg_aor)) == $avp(reg_flow)' in replies
+    # wildcard flag comes from the request: the 200 lists remaining bindings
+    assert '$avp(reg_star) = 1;' in register
+    assert 'if ($avp(reg_star) == 1)' in replies
+    assert 'if ($ct == "*")' not in replies
+    # RFC 5626 instance replaces the same device's old binding
+    assert '$avp(reg_instance) = $(ct{param.value,+sip.instance});' in register
+    assert '$var(ikey) = $avp(reg_aor) + "#" + $avp(reg_instance);' in replies
+    assert '$sht(regcache=>$var(oldb)) = $null;' in replies
+
+
+def test_register_expires_parse_never_casts_a_missing_pvar():
+    register = (ROOT / "kamailio" / "register.cfg").read_text()
+    assert '(int)$(ct{param.value,expires})' not in register
+    assert '$var(ctexp) = $(ct{param.value,expires});' in register
+
+
+def test_regcache_delivery_forks_to_every_binding():
+    cfg = (ROOT / "kamailio" / "kamailio.cfg").read_text()
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    # append_branch(uri, duri) is a corex export, not tm's, on Kamailio 6.1
+    assert 'loadmodule "corex.so"' in cfg
+    assert "route[REGCACHE_FORK]" in invite
+    # corex append_branch() takes the current $du; the fork swaps it per
+    # binding and restores the primary (the 2-arg form is (uri, q), not duri)
+    fork = invite.split("route[REGCACHE_FORK]")[1].split("\n}\n")[0]
+    assert "$var(bflow) = $sht(regcache=>$var(kk));" in fork  # expiry-aware
+    assert "$du = $var(bflow);" in fork and "append_branch();" in fork
+    assert "$du = $var(primary_du);" in fork
+    assert 't_on_branch("REG_DELIVER_BRANCH")' in invite
+    assert "branch_route[REG_DELIVER_BRANCH]" in invite
+    # fork iterates the AOR that matched, not blindly the R-URI user
+    assert invite.count("$avp(reg_aor_hit)") >= 3
+    # socket picked per branch, all three transports
+    branch = invite.split("branch_route[REG_DELIVER_BRANCH]")[1]
+    for sock in ('"tls:" + PUBIP + ":5061"', '"tcp:" + PUBIP + ":5060"', '"udp:" + PUBIP + ":5060"'):
+        assert sock in branch
+    # REGPING must not double-ping the pointer
+    assert "{s.select,1,|}" in misc
+
+
+def test_pbx_bound_offers_force_plain_rtp():
+    media = (ROOT / "kamailio" / "media.cfg").read_text()
+    invite = (ROOT / "kamailio" / "invite.cfg").read_text()
+    misc = (ROOT / "kamailio" / "misc.cfg").read_text()
+    replies = (ROOT / "kamailio" / "replies.cfg").read_text()
+    assert '$avp(to_pbx) == 1' in media and '" RTP/AVP"' in media
+    assert '$var(pbxkey) = $ci + "|pbx"' in media
+    assert '$sht(rtpcache=>$var(pbxkey))' in media
+    # home->phone calls store the variant too: the phone's re-INVITE toward
+    # the PBX must stay plain RTP even though the first offer faced a phone
+    offer = media.split("route[MEDIA_OFFER]")[1].split("\n}\n")[0]
+    assert '$avp(to_pbx) == 1 || $var(o_trusted) == 1' in offer
+    # phone path selects the PBX destination before the media offer
+    phone = invite.split("# Public phone -> its home voip-stack")[1].split("\n}\n")[0]
+    assert phone.index("route(DS_APPLY_ONNET)") < phone.index("route(MEDIA_OFFER)")
+    assert "$avp(to_pbx) = 1" in invite.split("route[DS_APPLY_ONNET]")[1]
+    # re-INVITE toward the overlay uses the pbx variant when present
+    assert "$var(pbxkey)" in misc and "$var(oflags)" in misc
+    # answers keep base flags only: rtpengine re-encrypts toward the phone
+    answer = replies.split("onreply_route[INVITE_REPLY]")[1].split("\n}\n")[0]
+    assert "RTP/AVP" not in answer

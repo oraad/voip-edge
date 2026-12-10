@@ -295,6 +295,27 @@ def test_purge_verify_zero_gate_retries_then_errors(env):
     assert len(env.fake.calls_for("htable.dump")) == 4
 
 
+def test_purge_regcache_covers_binding_keys(env):
+    binding = f"1001@{DOMAIN_A}|198.51.100.7:5060"
+    instance = f'1001@{DOMAIN_A}#"<urn:uuid:dev1>"'
+    live = {f"1001@{DOMAIN_A}", binding, instance, f"2002@{DOMAIN_B}"}
+
+    def dump(params=None):
+        return buckets(sorted(live))
+
+    def delete(params=None):
+        live.discard(params[1])
+        return 1
+
+    env.fake.script("htable.dump", dump)
+    env.fake.script("htable.delete", delete)
+
+    deleted = purge_regcache(env.fake, DOMAIN_A)
+
+    assert sorted(deleted) == sorted([f"1001@{DOMAIN_A}", binding, instance])
+    assert live == {f"2002@{DOMAIN_B}"}
+
+
 def test_park_purge_failure_leaves_intent_at_reloaded(env):
     env.fake.script("htable.dump", buckets([f"stuck@{DOMAIN_A}"]))
 

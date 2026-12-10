@@ -234,6 +234,7 @@ def start_kamailio(
     sock: Path,
     *,
     startup_timeout: float = 30.0,
+    extra_defs: tuple[str, ...] = (),
 ) -> KamailioLab:
     """Start the real binary with the edge config and lab ``-A`` overrides."""
     log = work / "kamailio.log"
@@ -262,6 +263,8 @@ def start_kamailio(
         "-A",
         f'CONSOLESOCK="{sock}"',
     ]
+    for definition in extra_defs:
+        command.extend(["-A", definition])
     with log.open("wb") as output:
         process = subprocess.Popen(
             command,
